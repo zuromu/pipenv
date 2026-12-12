@@ -1,0 +1,1 @@
+Keep a category's own version and marker when it can never be installed alongside the ``default`` entry (for example disjoint platform markers in ``[packages]`` and ``[dev-packages]``) instead of overwriting it with the default pin (#6856).

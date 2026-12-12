@@ -546,6 +546,69 @@ def merge_markers(m1: Marker, m2: Marker) -> Optional[Marker]:
     return _ensure_marker(normalize_marker_str(marker_str))
 
 
+def _iter_marker_atoms(markers):
+    """Yield the ``(variable, operator, value)`` atoms of a marker AST."""
+    for item in markers:
+        if isinstance(item, tuple):
+            yield item
+        elif isinstance(item, list):
+            yield from _iter_marker_atoms(item)
+
+
+def _marker_candidate_values(variable, atoms):
+    """Return values worth trying for *variable* when checking overlap."""
+    values = set()
+    ordered = False
+    for lhs, op, rhs in atoms:
+        if str(lhs) != variable:
+            continue
+        op = str(op)
+        if op in ("==", "===", "!="):
+            values.add(str(rhs))
+        elif op in ("in", "not in"):
+            values.update(str(rhs).split())
+            values.add(str(rhs))
+        else:
+            ordered = True
+            values.add(str(rhs))
+    if ordered:
+        # Version-like comparisons need values on both sides of the bounds.
+        values.update(("0", "999"))
+    else:
+        # A value no atom mentions covers the "anything else" case.
+        values.add("__other__")
+    return sorted(values)
+
+
+def markers_overlap(m1, m2) -> bool:
+    """Return whether one environment can satisfy both markers at once."""
+    if not m1 or not m2:
+        return True
+    try:
+        first = _ensure_marker(m1)
+        second = _ensure_marker(m2)
+        combined = Marker(f"({first}) and ({second})")
+    except (InvalidMarker, TypeError):
+        # Conservative: an unparsable marker keeps the previous behaviour.
+        return True
+    atoms = [*_iter_marker_atoms(first._markers), *_iter_marker_atoms(second._markers)]
+    variables = {str(lhs) for lhs, _, _ in atoms}
+    # These variables describe a set of values at once, so no single value
+    # can stand in for them; assume the markers may apply together.
+    if not variables or variables & {"extra", "dependency_groups"}:
+        return True
+    variables = sorted(variables)
+    candidates = [_marker_candidate_values(variable, atoms) for variable in variables]
+    for values in itertools.product(*candidates):
+        environment = dict(zip(variables, values, strict=True))
+        try:
+            if combined.evaluate(environment=environment):
+                return True
+        except (KeyError, TypeError, ValueError):
+            continue
+    return False
+
+
 def normalize_marker_str(marker) -> Optional[str]:
     marker_str = ""
     if not marker:

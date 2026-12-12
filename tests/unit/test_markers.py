@@ -4,6 +4,7 @@ from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.utils.markers import (
     PipenvMarkers,
     marker_from_specifier,
+    markers_overlap,
     merge_markers,
     normalize_marker_str,
 )
@@ -134,3 +135,30 @@ def test_shorthand_marker_keys_group_or_in_markers():
     }
     assert marker.evaluate(env) is False
     assert marker.evaluate({**env, "python_version": "3.12"}) is True
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        (None, "sys_platform == 'win32'", True),
+        ("sys_platform == 'darwin'", "sys_platform == 'darwin'", True),
+        ("sys_platform == 'darwin'", "sys_platform != 'win32'", True),
+        ("sys_platform == 'darwin'", "sys_platform == 'win32'", False),
+        ("os_name == 'nt'", "os_name == 'posix'", False),
+        ("python_version >= '3.10'", "python_version < '3.9'", False),
+        ("python_version >= '3.10'", "python_version < '3.11'", True),
+        ("python_version < '3.10'", "sys_platform == 'win32'", True),
+        (
+            "python_version >= '3.10' and sys_platform == 'win32'",
+            "python_version < '3.10'",
+            False,
+        ),
+        # ``extra`` can hold several values at once, so different extras do
+        # not make two entries mutually exclusive.
+        ("extra == 'dev'", "extra == 'test'", True),
+        ("not a marker", "sys_platform == 'win32'", True),
+    ],
+)
+def test_markers_overlap(first, second, expected):
+    assert markers_overlap(first, second) is expected

@@ -10,6 +10,7 @@ from pipenv.utils import err
 from pipenv.utils.dependencies import (
     get_pipfile_category_using_lockfile_section,
 )
+from pipenv.utils.markers import markers_overlap
 
 
 def _clear_parsed_manifest_cache(project) -> None:
@@ -499,5 +500,17 @@ def do_lock(project, ctx: RoutineContext):
 
 def overwrite_with_default(default, dev):
     for pkg in set(dev) & set(default):
-        dev[pkg] = default[pkg]
+        default_entry = default[pkg]
+        dev_entry = dev[pkg]
+        if (
+            isinstance(default_entry, dict)
+            and isinstance(dev_entry, dict)
+            and not markers_overlap(
+                dev_entry.get("markers"), default_entry.get("markers")
+            )
+        ):
+            # The two entries can never be installed in the same environment,
+            # so the default pin must not replace the category's own one.
+            continue
+        dev[pkg] = default_entry
     return dev
