@@ -591,11 +591,15 @@ def do_install(project, ctx: RoutineContext) -> None:
 
     do_init(project, ctx)
 
-    # If anything below fails, put the Pipfile back exactly as it was.
-    # Removing just the "new" entries isn't enough: a failed upgrade of an
-    # existing package would delete it, and lock failures exit through
-    # SystemExit rather than an Exception.
+    # If anything below fails, put the Pipfile and the lockfile back exactly
+    # as they were. Removing just the "new" entries isn't enough: a failed
+    # upgrade of an existing package would delete it, and lock failures exit
+    # through SystemExit rather than an Exception. The lockfile is written
+    # before the packages are installed, so a failed download would
+    # otherwise leave it out of step with the restored Pipfile and break
+    # the next `pipenv install --deploy`.
     pipfile_snapshot = project.pipfile.snapshot()
+    lockfile_snapshot = project.lockfile.snapshot()
     try:
         if not policy.deploy:
             handle_new_packages(
@@ -618,9 +622,11 @@ def do_install(project, ctx: RoutineContext) -> None:
     except SystemExit as exc:
         if exc.code not in (None, 0):
             project.pipfile.restore(pipfile_snapshot)
+            project.lockfile.restore(lockfile_snapshot)
         raise
     except BaseException:
         project.pipfile.restore(pipfile_snapshot)
+        project.lockfile.restore(lockfile_snapshot)
         raise
 
     sys.exit(0)

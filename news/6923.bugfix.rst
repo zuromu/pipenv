@@ -1,0 +1,2 @@
+Restore ``Pipfile.lock`` together with ``Pipfile`` when an install fails,
+so the next ``pipenv install --deploy`` does not abort with an out-of-date lockfile.

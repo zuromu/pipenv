@@ -1,10 +1,37 @@
+import json
 import queue
 from unittest.mock import MagicMock
 
 import pytest
 
-from pipenv.routines.context import RoutineContext
+from pipenv.project import Project
 from pipenv.routines import install
+from pipenv.routines.context import RoutineContext
+
+PIPFILE_BARE = """\
+[[source]]
+url = "https://pypi.org/simple"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+okleaf = "==1.0.0"
+
+[dev-packages]
+"""
+
+PIPFILE_LOCK = {
+    "_meta": {
+        "hash": {"sha256": "abc123"},
+        "pipfile-spec": 6,
+        "requires": {},
+        "sources": [
+            {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}
+        ],
+    },
+    "default": {"okleaf": {"version": "==1.0.0"}},
+    "develop": {},
+}
 
 
 def test_batch_install_reports_missing_index_without_masking_error(monkeypatch):
@@ -87,3 +114,55 @@ def test_install_validations_reports_failed_remote_download(monkeypatch, tmp_pat
 
     assert exc_info.value.code == 1
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.fixture
+def project_with_lock(tmp_path, monkeypatch):
+    """Real ``Project`` backed by a Pipfile and a Pipfile.lock on disk."""
+    (tmp_path / "Pipfile").write_text(PIPFILE_BARE)
+    (tmp_path / "Pipfile.lock").write_text(json.dumps(PIPFILE_LOCK))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    return Project(chdir=False)
+
+
+@pytest.mark.parametrize(
+    "failure", [RuntimeError("wheel download failed"), SystemExit(1)]
+)
+def test_failed_install_restores_pipfile_and_lockfile(
+    project_with_lock, tmp_path, monkeypatch, failure
+):
+    """A failed install restores Pipfile.lock together with the Pipfile.
+
+    The lockfile is written before the packages are downloaded, so a
+    failure there used to leave it holding the failed package while the
+    Pipfile was restored, and the next ``pipenv install --deploy``
+    aborted with "Pipfile.lock is out of date".
+    """
+    pipfile_before = (tmp_path / "Pipfile").read_bytes()
+    lockfile_before = (tmp_path / "Pipfile.lock").read_bytes()
+
+    monkeypatch.setattr(install, "ensure_project", lambda *args, **kwargs: None)
+    monkeypatch.setattr(install, "do_install_validations", lambda *args, **kwargs: None)
+    monkeypatch.setattr(install, "do_init", lambda *args, **kwargs: None)
+
+    def fake_handle_new_packages(project, ctx, **kwargs):
+        # The lock pass runs before the download, as in a real install.
+        project.lockfile.write(
+            {"_meta": PIPFILE_LOCK["_meta"], "default": {"badleaf": {}}, "develop": {}}
+        )
+        project.pipfile.write_toml(
+            {**project.pipfile.parsed, "packages": {"badleaf": "*"}}
+        )
+        return [], False
+
+    monkeypatch.setattr(install, "handle_new_packages", fake_handle_new_packages)
+    monkeypatch.setattr(
+        install, "do_install_dependencies", MagicMock(side_effect=failure)
+    )
+
+    with pytest.raises(type(failure)):
+        install.do_install(project_with_lock, RoutineContext.from_cli())
+
+    assert (tmp_path / "Pipfile").read_bytes() == pipfile_before
+    assert (tmp_path / "Pipfile.lock").read_bytes() == lockfile_before

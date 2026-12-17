@@ -248,6 +248,34 @@ def test_lockfile_write_persists_to_disk(project_bare, tmp_path):
     assert written["_meta"]["hash"]["sha256"] == "deadbeef"
 
 
+@pytest.mark.utils
+def test_lockfile_snapshot_restore_round_trips_bytes(project_with_lock, tmp_path):
+    """``snapshot`` captures the lock bytes and ``restore`` puts them back."""
+    lockfile = project_with_lock.lockfile
+    lockfile_path = tmp_path / "Pipfile.lock"
+    before = lockfile_path.read_bytes()
+    snapshot = lockfile.snapshot()
+    assert snapshot[lockfile.location] == before
+
+    lockfile.write({"default": {}, "develop": {}})
+    assert lockfile_path.read_bytes() != before
+
+    lockfile.restore(snapshot)
+    assert lockfile_path.read_bytes() == before
+
+
+@pytest.mark.utils
+def test_lockfile_restore_none_removes_new_lock(project_bare, tmp_path):
+    """A lockfile created after the snapshot is removed by ``restore``."""
+    lockfile = project_bare.lockfile
+    snapshot = lockfile.snapshot()
+    lockfile.write({"default": {}, "develop": {}})
+    assert (tmp_path / "Pipfile.lock").exists()
+
+    lockfile.restore(snapshot)
+    assert not (tmp_path / "Pipfile.lock").exists()
+
+
 def test_lockfile_write_preserves_target_on_replace_error(
     project_with_lock, tmp_path, monkeypatch
 ):

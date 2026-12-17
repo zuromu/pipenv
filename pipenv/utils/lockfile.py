@@ -347,6 +347,31 @@ class Lockfile:
             except Exception as e:
                 err.print(f"[bold red]Error generating pylock.toml: {e}[/bold red]")
 
+    # ---- snapshot / restore ----------------------------------------------
+
+    def snapshot(self) -> dict[str, bytes | None]:
+        """Return the raw bytes of every lockfile :meth:`write` can touch.
+
+        Keys are absolute paths; a file that does not exist maps to
+        ``None`` so :meth:`restore` can remove one a failed command
+        created. Mirrors :meth:`pipenv.utils.pipfile.Pipfile.snapshot`.
+        """
+        paths = {self.location, self.pylock_output_path}
+        if self.pylock_location:
+            paths.add(self.pylock_location)
+        return {
+            path: (Path(path).read_bytes() if Path(path).is_file() else None)
+            for path in paths
+        }
+
+    def restore(self, snapshot: dict[str, bytes | None]) -> None:
+        """Put back exactly what :meth:`snapshot` returned."""
+        for path, content in snapshot.items():
+            if content is None:
+                Path(path).unlink(missing_ok=True)
+            else:
+                Path(path).write_bytes(content)
+
     # ---- derived accessors -----------------------------------------------
 
     @property
